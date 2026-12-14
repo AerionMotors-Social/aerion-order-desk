@@ -180,6 +180,7 @@ export const payments = pgTable(
     amountIdr: bigint("amount_idr", { mode: "bigint" }).notNull(),
     paidAt: timestamp("paid_at", { withTimezone: true }).notNull(),
     proofUrl: text("proof_url"),
+    sheetImportKey: text("sheet_import_key").unique(),
     recordedBy: uuid("recorded_by").references(() => profiles.id),
   },
   (table) => [
@@ -198,6 +199,7 @@ export const communications = pgTable(
     kind: communicationKind("kind").notNull(),
     sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
     sentBy: uuid("sent_by").references(() => profiles.id),
+    sentByLabel: text("sent_by_label"),
     result: text("result"),
   },
   (table) => [
@@ -255,6 +257,7 @@ export const customSpecs = pgTable(
       .notNull()
       .references(() => orders.id),
     version: integer("version").notNull(),
+    sheetManaged: boolean("sheet_managed").default(false).notNull(),
     productionBatch: integer("production_batch").default(1).notNull(),
     baseModel: text("base_model"),
     accentType: specAccentType("accent_type"),
@@ -411,6 +414,7 @@ export const importRuns = pgTable("import_runs", {
     .defaultNow()
     .notNull(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
+  failedAt: timestamp("failed_at", { withTimezone: true }),
   rowsRead: integer("rows_read").default(0).notNull(),
   rowsCreated: integer("rows_created").default(0).notNull(),
   rowsUpdated: integer("rows_updated").default(0).notNull(),
