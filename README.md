@@ -34,3 +34,12 @@ Run `pnpm db:generate` after editing the Drizzle table definitions. RLS policies
 4. For a deployed app, set `CRON_SECRET` in Vercel. The configured schedule runs daily at 07:00 Asia/Jakarta. Vercel invokes the route with GET. A manual request may use POST with `Authorization: Bearer <CRON_SECRET>`. App admins can also use **Sync now** on Overview.
 
 The importer matches orders by phone, then by order date and name. Duplicate serials remain separate and are flagged. Sheet deposits have no separate timestamp, so their imported date uses midnight in Asia/Jakarta on the order date. Rows waiting on a spec can contain only the template’s Silver–Matte Fins Panel Decoration placeholder. Those rows remain waiting. Existing confirmed handovers, approved specs, and manually created specs are preserved. Per-run counts are in `import_runs`. Row-level issues are in `import_errors`, whose raw payload is restricted to the backend.
+
+### Local import without a service-account key
+
+When the Google Cloud organization blocks JSON keys, use service-account impersonation for the local CLI. Keep the key-creation policy in place.
+
+1. Enable the Google Sheets API and IAM Service Account Credentials API in the service account's project.
+2. Grant your Google Cloud login the **Service Account Token Creator** role on the importer service account itself. Share the source sheets with the service account as **Viewer**.
+3. Sign in locally with `gcloud auth login`. In the ignored `.env.local`, set `GOOGLE_SHEETS_AUTH_MODE=impersonation`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, and `DATABASE_URL`. Leave `GOOGLE_PRIVATE_KEY` empty.
+4. Run `pnpm import:sheets`. The CLI exchanges the local Google Cloud login token for a 15-minute service-account token scoped to read-only Sheets access. This mode is for local imports. A hosted cron needs its own Google workload identity or other authorized runtime credentials.
