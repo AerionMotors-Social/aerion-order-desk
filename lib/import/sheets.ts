@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { createSign } from "node:crypto";
+import { promisify } from "node:util";
 import { z } from "zod";
 import type { Cell } from "./normalizers";
 
@@ -18,18 +20,34 @@ export type SheetSource = {
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const sheetsUrl = "https://sheets.googleapis.com/v4/spreadsheets";
 const scope = "https://www.googleapis.com/auth/spreadsheets.readonly";
-const configSchema = z.object({
+const runGcloud = promisify(execFile);
+const commonConfiguration = {
   DATABASE_URL: z.string().regex(/^postgres(?:ql)?:\/\//),
   GOOGLE_SERVICE_ACCOUNT_EMAIL: z.string().email(),
-  GOOGLE_PRIVATE_KEY: z.string().min(1),
   SHEET_PREORDER_ID: z.string().regex(/^[\w-]+$/),
   SHEET_CMF_ID: z.string().regex(/^[\w-]+$/),
-});
+};
+const configSchema = z.discriminatedUnion("GOOGLE_SHEETS_AUTH_MODE", [
+  z.object({
+    ...commonConfiguration,
+    GOOGLE_SHEETS_AUTH_MODE: z.literal("key"),
+    GOOGLE_PRIVATE_KEY: z.string().trim().min(1),
+  }),
+  z.object({
+    ...commonConfiguration,
+    GOOGLE_SHEETS_AUTH_MODE: z.literal("impersonation"),
+  }),
+]);
+
+export class SheetsAuthenticationError extends Error {}
 
 export function importConfiguration(
   env: Record<string, string | undefined> = process.env,
 ) {
-  const config = configSchema.safeParse(env);
+  const config = configSchema.safeParse({
+    ...env,
+    GOOGLE_SHEETS_AUTH_MODE: env.GOOGLE_SHEETS_AUTH_MODE || "key",
+  });
   if (!config.success) {
     const fields = config.error.issues
       .map((issue) => issue.path.join("."))
@@ -47,7 +65,9 @@ function encode(value: object) {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
 
-async function serviceAccountToken(config: Configuration) {
+async function tokenFromKey(
+  config: Extract<Configuration, { GOOGLE_SHEETS_AUTH_MODE: "key" }>,
+) {
   const issuedAt = Math.floor(Date.now() / 1000);
   const claims = encode({
     iss: config.GOOGLE_SERVICE_ACCOUNT_EMAIL,
@@ -71,11 +91,52 @@ async function serviceAccountToken(config: Configuration) {
     cache: "no-store",
   });
   if (!response.ok)
-    throw new Error(
+    throw new SheetsAuthenticationError(
       `Google service-account authentication failed (HTTP ${response.status})`,
     );
   return z.object({ access_token: z.string() }).parse(await response.json())
     .access_token;
+}
+
+async function tokenFromImpersonation(email: string) {
+  let sourceToken: string;
+  try {
+    const result = await runGcloud(
+      "gcloud",
+      ["auth", "print-access-token", "--quiet"],
+      {
+        timeout: 20000,
+        maxBuffer: 32768,
+      },
+    );
+    sourceToken = result.stdout.trim();
+    if (!sourceToken) throw new Error("Empty access token");
+  } catch {
+    throw new SheetsAuthenticationError(
+      "Could not authenticate with gcloud. Sign in with the Google Cloud CLI.",
+    );
+  }
+
+  const target = encodeURIComponent(email);
+  const url = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${target}:generateAccessToken`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${sourceToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ scope: [scope], lifetime: "900s" }),
+    signal: AbortSignal.timeout(15000),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new SheetsAuthenticationError(
+      `Google service-account impersonation failed (HTTP ${response.status}). Check the IAM Service Account Credentials API and Token Creator access on this service account.`,
+    );
+  }
+  return z
+    .object({ accessToken: z.string().min(1) })
+    .parse(await response.json()).accessToken;
 }
 
 const valueRanges = z.object({
@@ -118,7 +179,10 @@ async function readRanges(
 }
 
 export async function readSheets(config: Configuration): Promise<SheetSource> {
-  const token = await serviceAccountToken(config);
+  const token =
+    config.GOOGLE_SHEETS_AUTH_MODE === "impersonation"
+      ? await tokenFromImpersonation(config.GOOGLE_SERVICE_ACCOUNT_EMAIL)
+      : await tokenFromKey(config);
   const [
     [orders, founders, receipts, welcomes],
     [management, production, custom],

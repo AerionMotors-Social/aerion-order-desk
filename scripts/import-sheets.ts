@@ -1,5 +1,8 @@
 import { ImportInProgress, runSheetsImport } from "../lib/import/run";
-import { importConfiguration } from "../lib/import/sheets";
+import {
+  importConfiguration,
+  SheetsAuthenticationError,
+} from "../lib/import/sheets";
 
 async function main() {
   try {
@@ -18,7 +21,9 @@ async function main() {
     console.error(
       error instanceof ImportInProgress
         ? "Import already running"
-        : "Google Sheets import failed. Check Sheets access and database connectivity.",
+        : error instanceof SheetsAuthenticationError
+          ? error.message
+          : "Google Sheets import failed. Check Sheets access and database connectivity.",
     );
     process.exitCode = 1;
   }
