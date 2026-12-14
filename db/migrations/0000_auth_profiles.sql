@@ -22,6 +22,7 @@ create table private.auth_config (
     and allowed_email_domain ~ '^[a-z0-9.-]+[.][a-z]{2,}$'
   )
 );
+alter table private.auth_config enable row level security;
 revoke all on private.auth_config from public, anon, authenticated;
 
 create function public.allow_internal_google_signup(event jsonb)
