@@ -24,6 +24,15 @@ export default async function DeskLayout({
     redirect("/login?error=domain");
   }
 
+  const { data: lastSync } = await client.rpc("last_sheet_sync");
+  const formattedSync = lastSync
+    ? new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Jakarta",
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(lastSync))
+    : undefined;
+
   return (
     <div className="flex min-h-screen flex-col lg:flex-row">
       <a
@@ -32,7 +41,7 @@ export default async function DeskLayout({
       >
         Skip to content
       </a>
-      <Sidebar />
+      <Sidebar lastSync={formattedSync} />
       <main
         id="content"
         className="flex w-full max-w-[1180px] min-w-0 flex-col gap-8 px-5 py-8 sm:px-8 lg:px-12 lg:py-10"

@@ -25,3 +25,12 @@ Run `pnpm lint && pnpm typecheck && pnpm test && pnpm build`. For route smoke te
 Set `DATABASE_URL` to a PostgreSQL connection string for an administrator of your Supabase project. With the Supabase-managed Auth schema in place, run `pnpm db:migrate` to apply the SQL files in order. This command also applies the initial profiles migration on a fresh project. It does not configure the Google provider or enable the Auth hook in the dashboard.
 
 Run `pnpm db:generate` after editing the Drizzle table definitions. RLS policies, stage triggers and page views live in the SQL migration because PostgreSQL owns those rules. The database tests apply the migration history twice against an isolated PostgreSQL instance, exercise authenticated roles, and use synthetic fixtures.
+
+## Import the Google Sheets
+
+1. Enable the Google Sheets API for a Google Cloud service account. Give the account **Viewer** access to the two source spreadsheets.
+2. In the ignored `.env.local` file or Vercel's server-side environment settings, configure `DATABASE_URL`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_PRIVATE_KEY`, `SHEET_PREORDER_ID`, and `SHEET_CMF_ID`. Use the spreadsheet IDs from their URLs. Use a direct or session-pooler PostgreSQL connection with permission to apply the migrations and write order data. Keep the service-account key and database credentials out of the repository.
+3. Apply `pnpm db:migrate`, then run `pnpm import:sheets`. The CLI prints the run ID and counts. Google API access is read-only.
+4. For a deployed app, set `CRON_SECRET` in Vercel. The configured schedule runs daily at 07:00 Asia/Jakarta. Vercel invokes the route with GET. A manual request may use POST with `Authorization: Bearer <CRON_SECRET>`. App admins can also use **Sync now** on Overview.
+
+The importer matches orders by phone, then by order date and name. Duplicate serials remain separate and are flagged. Sheet deposits have no separate timestamp, so their imported date uses midnight in Asia/Jakarta on the order date. Rows waiting on a spec can contain only the template’s Silver–Matte Fins Panel Decoration placeholder. Those rows remain waiting. Existing confirmed handovers, approved specs, and manually created specs are preserved. Per-run counts are in `import_runs`. Row-level issues are in `import_errors`, whose raw payload is restricted to the backend.
