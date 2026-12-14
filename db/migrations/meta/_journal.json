@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797219532985,
+      "tag": "0000_auth_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797219536291,
+      "tag": "0001_order_data",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797219547431,
+      "tag": "0002_order_policies_and_views",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,267 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const salesA = "10000000-0000-4000-8000-000000000001";
+const salesB = "10000000-0000-4000-8000-000000000002";
+const product = "10000000-0000-4000-8000-000000000003";
+const cx = "10000000-0000-4000-8000-000000000004";
+const customerA = "20000000-0000-4000-8000-000000000001";
+const customerB = "20000000-0000-4000-8000-000000000002";
+const orderA = "30000000-0000-4000-8000-000000000001";
+const orderB = "30000000-0000-4000-8000-000000000002";
+const spec = "40000000-0000-4000-8000-000000000001";
+let db: PGlite;
+
+async function asUser<T>(
+  userId: string,
+  fn: (tx: Parameters<Parameters<PGlite["transaction"]>[0]>[0]) => Promise<T>,
+) {
+  return db.transaction(async (tx) => {
+    await tx.exec("set local role authenticated");
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [
+      userId,
+    ]);
+    return fn(tx);
+  });
+}
+
+beforeAll(async () => {
+  db = new PGlite();
+  // These roles and auth.uid() are provided by hosted Supabase.
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    create role supabase_auth_admin;
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+    grant usage on schema auth to authenticated, service_role;
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  `);
+  await migrate(drizzle(db), { migrationsFolder: "./db/migrations" });
+  await migrate(drizzle(db), { migrationsFolder: "./db/migrations" });
+
+  await db.query("insert into auth.users (id) values ($1), ($2), ($3), ($4)", [
+    salesA,
+    salesB,
+    product,
+    cx,
+  ]);
+  await db.query(
+    "insert into public.profiles (id, role, display_name) values ($1, 'sales', 'PIC A'), ($2, 'sales', 'PIC B'), ($3, 'product', 'Product test'), ($4, 'cx', 'CX test')",
+    [salesA, salesB, product, cx],
+  );
+  await db.query(
+    "insert into public.customers (id, full_name) values ($1, 'Synthetic Customer A'), ($2, 'Synthetic Customer B')",
+    [customerA, customerB],
+  );
+  await db.query(
+    `insert into public.orders (id, serial, customer_id, order_date, edition, pic_name, price_idr) values
+      ($1, 'FE-TEST', $3, '2026-07-26', 'founders_edition', 'PIC A', 30000000),
+      ($2, 'FE-TEST', $4, '2026-07-27', 'founders_edition', 'PIC B', 30000000)`,
+    [orderA, orderB, customerA, customerB],
+  );
+}, 30000);
+
+afterAll(async () => {
+  await db?.close();
+});
+
+describe("order data permissions", () => {
+  it("limits each sales PIC to their own orders, customers, and views despite duplicate serials", async () => {
+    for (const [user, order, customer] of [
+      [salesA, orderA, customerA],
+      [salesB, orderB, customerB],
+    ]) {
+      await asUser(user, async (tx) => {
+        expect((await tx.query("select id from public.orders")).rows).toEqual([
+          { id: order },
+        ]);
+        expect(
+          (await tx.query("select id from public.customers")).rows,
+        ).toEqual([{ id: customer }]);
+        expect(
+          (await tx.query("select order_id from public.v_orders_list")).rows,
+        ).toEqual([{ order_id: order }]);
+        expect(
+          (
+            await tx.query(
+              "select distinct order_id from public.v_order_timeline",
+            )
+          ).rows,
+        ).toEqual([{ order_id: order }]);
+        expect(
+          (
+            await tx.query(
+              "select pre_orders::int from public.v_overview_kpis where all_editions",
+            )
+          ).rows,
+        ).toEqual([{ pre_orders: 1 }]);
+      });
+    }
+  });
+
+  it("prevents anonymous reads and unassigned account reads", async () => {
+    await expect(
+      db.transaction(async (tx) => {
+        await tx.exec("set local role anon");
+        return tx.query("select * from public.v_orders_list");
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
+    await asUser("10000000-0000-4000-8000-000000000099", async (tx) => {
+      expect((await tx.query("select id from public.orders")).rows).toEqual([]);
+    });
+  });
+
+  it("does not let sales update, reassign, or record a payment for another PIC", async () => {
+    await asUser(salesA, async (tx) => {
+      expect(
+        (
+          await tx.query(
+            "update public.orders set tier = 'changed' where id = $1 returning id",
+            [orderB],
+          )
+        ).rows,
+      ).toEqual([]);
+    });
+    await expect(
+      asUser(salesA, (tx) =>
+        tx.query("update public.orders set pic_name = 'PIC B' where id = $1", [
+          orderA,
+        ]),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      asUser(salesA, (tx) =>
+        tx.query(
+          "insert into public.payments (order_id, type, amount_idr, paid_at, recorded_by) values ($1, 'deposit', 3500000, now(), $2)",
+          [orderB, salesA],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      asUser(salesA, (tx) =>
+        tx.query(
+          "update public.orders set stage = 'handed_over' where id = $1",
+          [orderA],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("permits the proper roles and derives stages after related writes", async () => {
+    await asUser(salesA, (tx) =>
+      tx.query(
+        "insert into public.payments (order_id, type, amount_idr, paid_at, recorded_by) values ($1, 'deposit', 3500000, now(), $2)",
+        [orderA, salesA],
+      ),
+    );
+    expect(
+      (
+        await db.query("select stage from public.orders where id = $1", [
+          orderA,
+        ])
+      ).rows,
+    ).toEqual([{ stage: "deposit_paid" }]);
+
+    await asUser(product, async (tx) => {
+      expect(
+        (await tx.query("select id from public.orders")).rows,
+      ).toHaveLength(2);
+      const inserted = await tx.query<{ id: string }>(
+        "insert into public.custom_specs (order_id, version, created_by) values ($1, 1, $2) returning id",
+        [orderA, product],
+      );
+      const id = inserted.rows[0].id;
+      await tx.query(
+        "insert into public.custom_spec_parts (spec_id, part_group, color_raw) values ($1, 'Main Body Panels', 'Sample Blue')",
+        [id],
+      );
+      await tx.query(
+        "update public.custom_specs set status = 'approved', approved_at = now(), approved_by_customer = true where id = $1",
+        [id],
+      );
+    });
+    expect(
+      (
+        await db.query("select stage from public.orders where id = $1", [
+          orderA,
+        ])
+      ).rows,
+    ).toEqual([{ stage: "spec_approved" }]);
+    await asUser(cx, (tx) =>
+      tx.query(
+        "insert into public.fulfilment (order_id, handover_type, handed_over_at) values ($1, 'pickup', now())",
+        [orderA],
+      ),
+    );
+    expect(
+      (
+        await db.query("select stage from public.orders where id = $1", [
+          orderA,
+        ])
+      ).rows,
+    ).toEqual([{ stage: "handed_over" }]);
+    await expect(
+      asUser(cx, (tx) =>
+        tx.query(
+          "insert into public.payments (order_id, type, amount_idr, paid_at, recorded_by) values ($1, 'balance', 1, now(), $2)",
+          [orderA, cx],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("locks approved specs and their parts even for a privileged writer", async () => {
+    await db.query(
+      "insert into public.custom_specs (id, order_id, version) values ($1, $2, 1)",
+      [spec, orderB],
+    );
+    await db.query(
+      "insert into public.custom_spec_parts (spec_id, part_group, color_raw) values ($1, 'Fins Panel', 'Synthetic Gray')",
+      [spec],
+    );
+    await db.query(
+      "update public.custom_specs set status = 'approved', approved_at = now(), approved_by_customer = true where id = $1",
+      [spec],
+    );
+    await expect(
+      db.query(
+        "update public.custom_specs set render_url = 'changed' where id = $1",
+        [spec],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      db.query("delete from public.custom_spec_parts where spec_id = $1", [
+        spec,
+      ]),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      db.query(
+        "insert into public.custom_spec_parts (spec_id, part_group) values ($1, 'Rims')",
+        [spec],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await db.query(
+      "insert into public.custom_specs (order_id, version) values ($1, 2)",
+      [orderB],
+    );
+  });
+
+  it("deduplicates single-send communications while allowing multiple WhatsApp events", async () => {
+    await db.query(
+      "insert into public.communications (order_id, kind, sent_at) values ($1, 'receipt', now()), ($1, 'whatsapp', now()), ($1, 'whatsapp', now())",
+      [orderA],
+    );
+    await expect(
+      db.query(
+        "insert into public.communications (order_id, kind, sent_at) values ($1, 'receipt', now())",
+        [orderA],
+      ),
+    ).rejects.toMatchObject({ code: "23505" });
+  });
+});
