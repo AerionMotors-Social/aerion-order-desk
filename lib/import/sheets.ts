@@ -17,13 +17,12 @@ export type SheetSource = {
   renderFormula: Values;
 };
 
-const tokenUrl = "https://oauth2.googleapis.com/token";
+export const tokenUrl = "https://oauth2.googleapis.com/token";
 const sheetsUrl = "https://sheets.googleapis.com/v4/spreadsheets";
-const scope = "https://www.googleapis.com/auth/spreadsheets.readonly";
+export const scope = "https://www.googleapis.com/auth/spreadsheets.readonly";
 const runGcloud = promisify(execFile);
 const commonConfiguration = {
   DATABASE_URL: z.string().regex(/^postgres(?:ql)?:\/\//),
-  GOOGLE_SERVICE_ACCOUNT_EMAIL: z.string().email(),
   SHEET_PREORDER_ID: z.string().regex(/^[\w-]+$/),
   SHEET_CMF_ID: z.string().regex(/^[\w-]+$/),
 };
@@ -31,11 +30,20 @@ const configSchema = z.discriminatedUnion("GOOGLE_SHEETS_AUTH_MODE", [
   z.object({
     ...commonConfiguration,
     GOOGLE_SHEETS_AUTH_MODE: z.literal("key"),
+    GOOGLE_SERVICE_ACCOUNT_EMAIL: z.string().email(),
     GOOGLE_PRIVATE_KEY: z.string().trim().min(1),
   }),
   z.object({
     ...commonConfiguration,
     GOOGLE_SHEETS_AUTH_MODE: z.literal("impersonation"),
+    GOOGLE_SERVICE_ACCOUNT_EMAIL: z.string().email(),
+  }),
+  z.object({
+    ...commonConfiguration,
+    GOOGLE_SHEETS_AUTH_MODE: z.literal("oauth"),
+    GOOGLE_SHEETS_OAUTH_CLIENT_ID: z.string().trim().min(1),
+    GOOGLE_SHEETS_OAUTH_CLIENT_SECRET: z.string().trim().min(1),
+    GOOGLE_SHEETS_OAUTH_REFRESH_TOKEN: z.string().trim().min(1),
   }),
 ]);
 
@@ -139,6 +147,41 @@ async function tokenFromImpersonation(email: string) {
     .parse(await response.json()).accessToken;
 }
 
+async function getAccessToken(config: Configuration) {
+  if (config.GOOGLE_SHEETS_AUTH_MODE === "key") return tokenFromKey(config);
+  if (config.GOOGLE_SHEETS_AUTH_MODE === "impersonation") {
+    return tokenFromImpersonation(config.GOOGLE_SERVICE_ACCOUNT_EMAIL);
+  }
+
+  const response = await fetch(tokenUrl, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: config.GOOGLE_SHEETS_OAUTH_CLIENT_ID,
+      client_secret: config.GOOGLE_SHEETS_OAUTH_CLIENT_SECRET,
+      refresh_token: config.GOOGLE_SHEETS_OAUTH_REFRESH_TOKEN,
+    }),
+    signal: AbortSignal.timeout(15000),
+    cache: "no-store",
+  }).catch(() => {
+    throw new SheetsAuthenticationError("Could not reach Google OAuth.");
+  });
+  if (!response.ok) {
+    throw new SheetsAuthenticationError(
+      `Google OAuth refresh failed (HTTP ${response.status}). Check the credentials and reconnect Sheets if consent expired.`,
+    );
+  }
+  const result = z
+    .object({ access_token: z.string().min(1) })
+    .safeParse(await response.json().catch(() => null));
+  if (!result.success) {
+    throw new SheetsAuthenticationError(
+      "Google OAuth did not return an access token.",
+    );
+  }
+  return result.data.access_token;
+}
+
 const valueRanges = z.object({
   valueRanges: z.array(
     z.object({
@@ -179,10 +222,7 @@ async function readRanges(
 }
 
 export async function readSheets(config: Configuration): Promise<SheetSource> {
-  const token =
-    config.GOOGLE_SHEETS_AUTH_MODE === "impersonation"
-      ? await tokenFromImpersonation(config.GOOGLE_SERVICE_ACCOUNT_EMAIL)
-      : await tokenFromKey(config);
+  const token = await getAccessToken(config);
   const [
     [orders, founders, receipts, welcomes],
     [management, production, custom],
