@@ -15,6 +15,56 @@ createServer((request, response) => {
         : undefined;
 
   response.setHeader("Content-Type", "application/json");
+  const url = new URL(request.url, "http://127.0.0.1");
+  if (token === "staff-test-token" && url.pathname.startsWith("/rest/v1/")) {
+    const order = {
+      order_id: "30000000-0000-4000-8000-000000000001",
+      customer_name: "Synthetic Customer",
+      serial: "FE-TEST",
+      tier: "Tier 1",
+      pic_name: "PIC A",
+      order_date: "2026-07-26",
+      payment_status: "balance_due",
+      deposit_idr: "3500000",
+      attention_priority: 1,
+    };
+    switch (url.pathname) {
+      case "/rest/v1/profiles":
+        response.end(JSON.stringify({ role: "sales" }));
+        return;
+      case "/rest/v1/rpc/last_sheet_sync":
+        response.end(JSON.stringify("2026-07-26T03:00:00Z"));
+        return;
+      case "/rest/v1/rpc/order_journey":
+        response.end(JSON.stringify({ custom: 1 }));
+        return;
+      case "/rest/v1/v_overview_kpis":
+        response.end(
+          JSON.stringify([
+            {
+              pre_orders: 1,
+              paid: 1,
+              balance_due: 1,
+              founder_orders: 1,
+              specs_waiting: 1,
+              kits_tracked: 0,
+              first_order_date: "2026-07-26",
+              last_order_date: "2026-07-26",
+            },
+          ]),
+        );
+        return;
+      case "/rest/v1/v_orders_dashboard": {
+        const status = url.searchParams.get("payment_status");
+        const visible = !status || status === "eq.balance_due" ? [order] : [];
+        response.setHeader("Content-Range", visible.length ? "0-0/1" : "*/0");
+        response.end(
+          request.method === "HEAD" ? undefined : JSON.stringify(visible),
+        );
+        return;
+      }
+    }
+  }
   if (request.url !== "/auth/v1/user" || !email) {
     response
       .writeHead(401)

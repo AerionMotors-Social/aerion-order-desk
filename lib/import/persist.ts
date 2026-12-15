@@ -61,12 +61,26 @@ export async function persistOrder(
   issues: string[];
 }> {
   const issues = [...input.issues];
-  const current = matchOrder(references, {
+  const matched = matchOrder(references, {
     ...input.customer,
     orderDate: input.order.orderDate,
   });
-  if (current && claimedOrderIds.has(current.id))
+  if (matched && claimedOrderIds.has(matched.id))
     throw new InvalidRow("Multiple input rows matched the same order");
+
+  // Lock the order before reading its ledger, as the payment action does.
+  const [locked] = matched
+    ? await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, matched.id))
+        .for("update")
+    : [];
+  const current =
+    locked && matched ? { ...locked, customer: matched.customer } : undefined;
+  const ledger = current
+    ? await db.select().from(payments).where(eq(payments.orderId, current.id))
+    : [];
 
   const knownCustomer =
     current?.customer ??
@@ -106,10 +120,12 @@ export async function persistOrder(
         ? ("confirmed" as const)
         : input.order.colorStatus,
     paymentStatus:
-      current?.paymentStatus === "paid_off" &&
-      input.order.paymentStatus !== "refunded"
-        ? ("paid_off" as const)
-        : input.order.paymentStatus,
+      current && ledger.some((entry) => entry.recordedBy !== null)
+        ? current.paymentStatus
+        : current?.paymentStatus === "paid_off" &&
+            input.order.paymentStatus !== "refunded"
+          ? ("paid_off" as const)
+          : input.order.paymentStatus,
     customerId: customer.id,
   };
   let order = current;
@@ -152,10 +168,6 @@ export async function persistOrder(
     childrenChanged = true;
   }
 
-  const ledger = await db
-    .select()
-    .from(payments)
-    .where(eq(payments.orderId, order.id));
   const paidAt = timestamp(order.orderDate);
   async function importPayment(type: "deposit" | "refund", amountIdr: bigint) {
     if (amountIdr <= 0n || !order) return false;

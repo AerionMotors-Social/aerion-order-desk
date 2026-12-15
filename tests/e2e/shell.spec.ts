@@ -51,6 +51,26 @@ for (const [route, title, navLabel] of routes) {
   });
 }
 
+test("shows imported order data, filter links and the payment form", async ({
+  context,
+  page,
+  baseURL,
+}) => {
+  await setSession(context, baseURL!, "staff-test-token");
+  await page.goto("/");
+  await expect(page.getByText("1 of 1", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "View all" }).click();
+  await expect(page).toHaveURL(/attention=1/);
+  await expect(
+    page.getByRole("link", { name: "Synthetic Customer" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Balance due 1" }).click();
+  await expect(page).toHaveURL(/status=balance_due/);
+  await page.getByRole("button", { name: "Record payment" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByLabel("Proof (optional)")).toBeVisible();
+});
+
 test("prompts anonymous visitors to sign in", async ({ page }) => {
   await page.goto("/orders");
   await expect(page).toHaveURL(/\/login$/);
