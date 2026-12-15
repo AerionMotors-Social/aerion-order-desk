@@ -40,6 +40,12 @@ beforeAll(async () => {
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     grant usage on schema auth to authenticated, service_role;
+    create schema storage;
+    create table storage.buckets (id text primary key, name text, public boolean, file_size_limit int, allowed_mime_types text[]);
+    create table storage.objects (bucket_id text, name text, owner_id text);
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to authenticated;
+    grant select, insert, delete on storage.objects to authenticated;
     alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   `);
   await migrate(drizzle(db), { migrationsFolder: "./db/migrations" });
@@ -264,4 +270,80 @@ describe("order data permissions", () => {
       ),
     ).rejects.toMatchObject({ code: "23505" });
   });
+});
+
+it("records a payment atomically and updates the order dashboard within sales permissions", async () => {
+  const payment =
+    "select public.record_order_payment($1, 'balance', 30000000, '2026-07-26T00:00:00Z', $2, '60000000-0000-4000-8000-000000000001')";
+  const proof = `${orderB}/synthetic-proof.pdf`;
+  await expect(
+    asUser(salesA, (tx) => tx.query(payment, [orderB, proof])),
+  ).rejects.toThrow("Order unavailable");
+  await asUser(salesB, async (tx) => {
+    await tx.query(
+      "insert into storage.objects (bucket_id, name, owner_id) values ('payment-proofs', $1, $2)",
+      [proof, salesB],
+    );
+    await tx.query(payment, [orderB, proof]);
+    await tx.query(payment, [orderB, proof]);
+    expect(
+      (
+        await tx.query(
+          "delete from storage.objects where name = $1 returning name",
+          [proof],
+        )
+      ).rows,
+    ).toEqual([]);
+
+    expect(
+      (
+        await tx.query(
+          "select payment_status, attention_priority from public.v_orders_dashboard where order_id = $1",
+          [orderB],
+        )
+      ).rows,
+    ).toEqual([{ payment_status: "paid_off", attention_priority: null }]);
+    expect(
+      (
+        await tx.query(
+          "select proof_url from public.payments where order_id = $1 and type = 'balance'",
+          [orderB],
+        )
+      ).rows,
+    ).toEqual([{ proof_url: proof }]);
+    expect(
+      (
+        await tx.query(
+          "select public.order_journey('founders_edition') as journey",
+        )
+      ).rows,
+    ).toEqual([
+      {
+        journey: {
+          welcome: 0,
+          filled: 1,
+          approved: 0,
+          factory: 0,
+          ready: 0,
+          shipped: 0,
+          handed: 0,
+          first_ride: 0,
+          custom: 0,
+          production: 0,
+          production_edit: 0,
+        },
+      },
+    ]);
+  });
+});
+
+it("restricts access to payment proofs to staff who can see the order", async () => {
+  const result = await asUser(salesA, (tx) =>
+    tx.query("select name from storage.objects"),
+  );
+  expect(result.rows).toEqual([]);
+  const bucket = await db.query(
+    "select public from storage.buckets where id = 'payment-proofs'",
+  );
+  expect(bucket.rows).toEqual([{ public: false }]);
 });
