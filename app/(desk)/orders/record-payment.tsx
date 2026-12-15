@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,7 +18,17 @@ const selectClass =
   "min-w-0 rounded-lg border border-border-strong bg-surface px-3 py-2";
 
 export function RecordPayment({ orders }: { orders: Order[] }) {
-  const [message, action, pending] = useActionState(recordPayment, null);
+  const attempt = useRef<string | null>(null);
+  const [message, action, pending] = useActionState(
+    async (previous: string | null, form: FormData) => {
+      attempt.current ??= crypto.randomUUID();
+      form.set("attempt", attempt.current);
+      const result = await recordPayment(previous, form);
+      if (result === "Payment recorded.") attempt.current = null;
+      return result;
+    },
+    null,
+  );
 
   return (
     <Dialog>

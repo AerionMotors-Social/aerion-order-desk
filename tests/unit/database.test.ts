@@ -274,7 +274,7 @@ describe("order data permissions", () => {
 
 it("records a payment atomically and updates the order dashboard within sales permissions", async () => {
   const payment =
-    "select public.record_order_payment($1, 'balance', 30000000, now(), $2)";
+    "select public.record_order_payment($1, 'balance', 30000000, '2026-07-26T00:00:00Z', $2, '60000000-0000-4000-8000-000000000001')";
   const proof = `${orderB}/synthetic-proof.pdf`;
   await expect(
     asUser(salesA, (tx) => tx.query(payment, [orderB, proof])),
@@ -284,6 +284,7 @@ it("records a payment atomically and updates the order dashboard within sales pe
       "insert into storage.objects (bucket_id, name, owner_id) values ('payment-proofs', $1, $2)",
       [proof, salesB],
     );
+    await tx.query(payment, [orderB, proof]);
     await tx.query(payment, [orderB, proof]);
     expect(
       (

@@ -16,7 +16,7 @@ grant select on public.v_orders_dashboard to authenticated, service_role;
 --> statement-breakpoint
 create function public.record_order_payment(
   target_order uuid, payment_kind public.payment_type, amount bigint,
-  payment_time timestamptz, proof_path text
+  payment_time timestamptz, proof_path text, payment_id uuid default gen_random_uuid()
 )
 returns void language plpgsql security invoker set search_path = ''
 as $$
@@ -35,8 +35,17 @@ begin
     from public.orders where id = target_order for update;
   if not found then raise exception 'Order unavailable'; end if;
 
-  insert into public.payments (order_id, type, amount_idr, paid_at, proof_url, recorded_by)
-  values (target_order, payment_kind, amount, payment_time, proof_path, auth.uid());
+  if exists (
+    select 1 from public.payments
+    where id = payment_id and order_id = target_order and recorded_by = auth.uid()
+      and type = payment_kind and amount_idr = amount and paid_at = payment_time
+      and proof_url is not distinct from proof_path
+  ) then
+    return;
+  end if;
+
+  insert into public.payments (id, order_id, type, amount_idr, paid_at, proof_url, recorded_by)
+  values (payment_id, target_order, payment_kind, amount, payment_time, proof_path, auth.uid());
 
   select coalesce(sum(case when type = 'refund' then -amount_idr else amount_idr end), 0)
     into net_paid from public.payments where order_id = target_order;
@@ -52,11 +61,13 @@ begin
 end;
 $$;
 --> statement-breakpoint
-revoke all on function public.record_order_payment(uuid, public.payment_type, bigint, timestamptz, text)
+revoke all on function public.record_order_payment(uuid, public.payment_type, bigint, timestamptz, text, uuid)
   from public, anon;
 --> statement-breakpoint
-grant execute on function public.record_order_payment(uuid, public.payment_type, bigint, timestamptz, text)
+grant execute on function public.record_order_payment(uuid, public.payment_type, bigint, timestamptz, text, uuid)
   to authenticated;
+--> statement-breakpoint
+grant insert (id) on public.payments to authenticated;
 --> statement-breakpoint
 do $$
 begin
