@@ -36,7 +36,7 @@ it("signs a read-only service-account request and batches exact source tabs", as
       expect(
         JSON.parse(Buffer.from(payload, "base64url").toString()),
       ).toMatchObject({
-        iss: configuration.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+        iss: "test@synthetic-example.iam.gserviceaccount.com",
         scope: "https://www.googleapis.com/auth/spreadsheets.readonly",
         aud: "https://oauth2.googleapis.com/token",
       });
@@ -132,4 +132,51 @@ it("uses local gcloud to mint a scoped, short-lived service-account token withou
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("refreshes OAuth consent server-side and reads both configured sheets", async () => {
+  const config = importConfiguration({
+    DATABASE_URL: "postgres://synthetic:synthetic@localhost/test",
+    GOOGLE_SHEETS_AUTH_MODE: "oauth",
+    GOOGLE_SHEETS_OAUTH_CLIENT_ID: "synthetic-client",
+    GOOGLE_SHEETS_OAUTH_CLIENT_SECRET: "synthetic-secret",
+    GOOGLE_SHEETS_OAUTH_REFRESH_TOKEN: "synthetic-refresh",
+    SHEET_PREORDER_ID: "synthetic-preorders",
+    SHEET_CMF_ID: "synthetic-cmf",
+  });
+  const fetch = vi.fn(async (input: URL | string, options?: RequestInit) => {
+    const url = new URL(input);
+    if (url.hostname === "oauth2.googleapis.com") {
+      expect(options?.method).toBe("POST");
+      expect(Object.fromEntries(options?.body as URLSearchParams)).toEqual({
+        grant_type: "refresh_token",
+        client_id: "synthetic-client",
+        client_secret: "synthetic-secret",
+        refresh_token: "synthetic-refresh",
+      });
+      return Response.json({ access_token: "synthetic-oauth-token" });
+    }
+    expect(url.hostname).toBe("sheets.googleapis.com");
+    expect(new Headers(options?.headers).get("Authorization")).toBe(
+      "Bearer synthetic-oauth-token",
+    );
+    return Response.json({
+      valueRanges: url.searchParams.getAll("ranges").map(() => ({
+        values: [[url.pathname.split("/")[3]]],
+      })),
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(readSheets(config)).resolves.toMatchObject({
+    orders: [["synthetic-preorders"]],
+    custom: [["synthetic-cmf"]],
+  });
+  fetch.mockResolvedValueOnce(
+    Response.json({ error: "invalid_grant" }, { status: 400 }),
+  );
+  await expect(readSheets(config)).rejects.toThrow(
+    /Google OAuth refresh failed \(HTTP 400\)/,
+  );
+  expect(fetch).toHaveBeenCalledTimes(6);
 });
