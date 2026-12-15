@@ -265,7 +265,7 @@ export default async function Page({
               </Link>
             </div>
             {attention.data?.length ? (
-              <div className="overflow-x-auto rounded-xl border bg-surface">
+              <div className="relative overflow-x-auto rounded-xl border bg-surface">
                 <table className="w-full min-w-[650px] text-left">
                   <thead className="border-b border-border-strong text-text-3">
                     <tr>
@@ -307,12 +307,9 @@ export default async function Page({
                           <Link
                             className={linkClass}
                             href={`/orders/${order.order_id}`}
+                            aria-label={`Open ${order.customer_name}`}
                           >
                             Open
-                            <span className="sr-only">
-                              {" "}
-                              {order.customer_name}
-                            </span>
                           </Link>
                         </td>
                       </tr>
