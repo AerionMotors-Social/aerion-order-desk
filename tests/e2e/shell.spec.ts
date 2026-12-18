@@ -71,6 +71,47 @@ test("shows imported order data, filter links and the payment form", async ({
   await expect(page.getByLabel("Proof (optional)")).toBeVisible();
 });
 
+test("filters imported customization orders and opens their latest spec", async ({
+  context,
+  page,
+  baseURL,
+}) => {
+  await setSession(context, baseURL!, "staff-test-token");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/custom");
+  await page.getByRole("link", { name: "Custom color 1" }).click();
+  await expect(
+    page.getByRole("link", { name: /Waiting Customer/ }),
+  ).toHaveCount(0);
+  await page.getByRole("link", { name: /Synthetic Customer/ }).click();
+  const spec = page.getByRole("table", { name: "Spec parts" });
+  await expect(spec.getByText("TEST-SILVER")).toBeVisible();
+  await expect(spec.getByText("Not in catalog")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+});
+
+test("shows imported CMF totals and filters by part group", async ({
+  context,
+  page,
+  baseURL,
+}) => {
+  await setSession(context, baseURL!, "staff-test-token");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/cmf");
+  const mainBody = page.getByRole("table", { name: "Main Body Panels demand" });
+  await expect(
+    mainBody.getByRole("row", { name: "Total 12 1 13" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Fins Panel", exact: true }).click();
+  const fins = page.getByRole("table", { name: "Fins Panel demand" });
+  await expect(fins.getByText("Not in plan")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+});
+
 test("prompts anonymous visitors to sign in", async ({ page }) => {
   await page.goto("/orders");
   await expect(page).toHaveURL(/\/login$/);
