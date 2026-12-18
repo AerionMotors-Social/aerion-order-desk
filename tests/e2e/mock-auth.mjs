@@ -16,6 +16,34 @@ createServer((request, response) => {
 
   response.setHeader("Content-Type", "application/json");
   const url = new URL(request.url, "http://127.0.0.1");
+  const specImage =
+    "/storage/v1/object/sign/spec-renders/40000000-0000-4000-8000-000000000001.png";
+  if (
+    url.pathname === specImage &&
+    request.method === "POST" &&
+    token === "staff-test-token"
+  ) {
+    response.end(
+      JSON.stringify({
+        signedURL:
+          "/object/sign/spec-renders/40000000-0000-4000-8000-000000000001.png?token=synthetic",
+      }),
+    );
+    return;
+  }
+  if (
+    url.pathname === specImage &&
+    url.searchParams.get("token") === "synthetic"
+  ) {
+    response.setHeader("Content-Type", "image/png");
+    response.end(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    return;
+  }
   if (token === "staff-test-token" && url.pathname.startsWith("/rest/v1/")) {
     const order = {
       order_id: "30000000-0000-4000-8000-000000000001",

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { CmfSwatch } from "@/components/cmf-swatch";
 import { EmptyPanel } from "@/components/empty-panel";
@@ -106,15 +107,20 @@ export default async function Page({
       ? orders
       : orders.filter((order) => order.custom_type === type);
   const selected = visible.find((order) => order.order_id === params.order);
-  const parts = selected?.spec_id
-    ? await client
-        .from("custom_spec_parts")
-        .select(
-          "part_group,color_raw,cmf_code,catalog:cmf_catalog!custom_spec_parts_catalog_fk(color,finish,hex_preview)",
-        )
-        .eq("spec_id", selected.spec_id)
-        .returns<SpecPart[]>()
-    : null;
+  const [parts, render] = selected?.spec_id
+    ? await Promise.all([
+        client
+          .from("custom_spec_parts")
+          .select(
+            "part_group,color_raw,cmf_code,catalog:cmf_catalog!custom_spec_parts_catalog_fk(color,finish,hex_preview)",
+          )
+          .eq("spec_id", selected.spec_id)
+          .returns<SpecPart[]>(),
+        client.storage
+          .from("spec-renders")
+          .createSignedUrl(`${selected.spec_id}.png`, 600),
+      ])
+    : [null, null];
 
   return (
     <>
@@ -219,6 +225,7 @@ export default async function Page({
                 order={selected}
                 parts={parts?.data ?? []}
                 failed={Boolean(parts?.error)}
+                imageUrl={render?.data?.signedUrl}
               />
             ) : (
               <EmptyPanel>
@@ -238,10 +245,12 @@ function SpecDetails({
   order,
   parts,
   failed,
+  imageUrl,
 }: {
   order: BoardOrder;
   parts: SpecPart[];
   failed: boolean;
+  imageUrl?: string;
 }) {
   const byGroup = new Map(parts.map((part) => [part.part_group, part]));
   const groups = [...new Set<string>([...customParts, ...byGroup.keys()])];
@@ -269,6 +278,21 @@ function SpecDetails({
             .join(" · ")}
         </p>
       </header>
+      {imageUrl && (
+        <figure className="max-w-xl rounded-lg border bg-column p-3">
+          <Image
+            unoptimized
+            src={imageUrl}
+            width={1200}
+            height={900}
+            alt="Scooter visualization for this custom spec"
+            className="h-auto max-h-[440px] w-full object-contain"
+          />
+          <figcaption className="mt-2 text-xs text-text-3">
+            Image Visualization
+          </figcaption>
+        </figure>
+      )}
       {order.spec_id ? (
         failed ? (
           <EmptyPanel>Spec parts could not be loaded.</EmptyPanel>
@@ -327,9 +351,9 @@ function SpecDetails({
               >
                 Open spec render<span className="sr-only"> in a new tab</span>
               </a>
-            ) : (
+            ) : !imageUrl ? (
               <p className="text-text-3">No spec render linked.</p>
-            )}
+            ) : null}
           </>
         )
       ) : (
