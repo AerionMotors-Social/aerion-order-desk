@@ -36,7 +36,7 @@ beforeAll(async () => {
     create role service_role bypassrls;
     create role supabase_auth_admin;
     create schema auth;
-    create table auth.users (id uuid primary key);
+    create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, raw_app_meta_data jsonb);
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     grant usage on schema auth to authenticated, service_role;
@@ -446,4 +446,105 @@ it("syncs new and changed Sheet pictures only to a linked, editable spec", async
   expect(await sync(token, "sample customer", picture(1), renderSpec)).toEqual({
     status: "no_editable_spec",
   });
+});
+
+it("opens dashboard data to confirmed company Google accounts without expanding write access", async () => {
+  const viewer = "10000000-0000-4000-8000-000000000010";
+  const otherDomain = "10000000-0000-4000-8000-000000000011";
+  const otherProvider = "10000000-0000-4000-8000-000000000012";
+  const unconfirmed = "10000000-0000-4000-8000-000000000013";
+
+  await db.exec(
+    "insert into private.auth_config (allowed_email_domain) values ('aerionmotors.com')",
+  );
+  await db.query(
+    `insert into auth.users (id, email, email_confirmed_at, raw_app_meta_data) values
+      ($1, 'reader@aerionmotors.com', now(), '{"provider":"google"}'),
+      ($2, 'reader@aerionmotors.com.example.com', now(), '{"provider":"google"}'),
+      ($3, 'other-method@aerionmotors.com', now(), '{"provider":"email"}'),
+      ($4, 'unconfirmed@aerionmotors.com', null, '{"provider":"google"}')`,
+    [viewer, otherDomain, otherProvider, unconfirmed],
+  );
+  await db.query(
+    `update auth.users set email = 'sales@aerionmotors.com', email_confirmed_at = now(),
+       raw_app_meta_data = '{"provider":"google"}' where id = $1`,
+    [salesA],
+  );
+
+  await asUser(viewer, async (tx) => {
+    expect((await tx.query("select role from public.profiles")).rows).toEqual(
+      [],
+    );
+    expect(
+      (
+        await tx.query(
+          "select order_id from public.v_orders_dashboard order by order_id",
+        )
+      ).rows,
+    ).toEqual([{ order_id: orderA }, { order_id: orderB }]);
+    expect(
+      (await tx.query("select spec_id from public.cmf_sheet_renders")).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await tx.query(
+          "select name from storage.objects where bucket_id = 'spec-renders'",
+        )
+      ).rows,
+    ).toEqual([{ name: `${spec}.png` }]);
+    expect(
+      (
+        await tx.query(
+          "select name from storage.objects where bucket_id = 'payment-proofs'",
+        )
+      ).rows,
+    ).toEqual([]);
+    expect(
+      (
+        await tx.query(
+          "update public.orders set pic_name = 'Changed' where id = $1 returning id",
+          [orderA],
+        )
+      ).rows,
+    ).toEqual([]);
+  });
+  for (const user of [otherDomain, otherProvider, unconfirmed]) {
+    expect(
+      (await asUser(user, (tx) => tx.query("select id from public.orders")))
+        .rows,
+    ).toEqual([]);
+  }
+  expect(
+    (
+      await asUser(salesA, (tx) =>
+        tx.query("select id from public.orders order by id"),
+      )
+    ).rows,
+  ).toEqual([{ id: orderA }, { id: orderB }]);
+  for (const user of [viewer, salesA]) {
+    await expect(
+      asUser(user, (tx) =>
+        tx.query(
+          "insert into public.payments (order_id, type, amount_idr, paid_at, recorded_by) values ($1, 'deposit', 1, now(), $2)",
+          [orderB, user],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      asUser(user, (tx) =>
+        tx.query(
+          "insert into public.notes (order_id, body, author_id) values ($1, 'Sample note', $2)",
+          [orderB, user],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      asUser(user, (tx) =>
+        tx.query(
+          "insert into storage.objects (bucket_id, name, owner_id) values ('payment-proofs', $1, $2)",
+          [`${orderB}/new.png`, user],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+  }
 });

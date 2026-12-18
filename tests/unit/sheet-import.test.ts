@@ -192,7 +192,7 @@ it("imports data, resolves PO and CMF, and changes no business rows on an identi
       create role service_role bypassrls;
       create role supabase_auth_admin;
       create schema auth;
-      create table auth.users (id uuid primary key);
+      create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, raw_app_meta_data jsonb);
       create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
     `);
     const db = drizzle(sql);

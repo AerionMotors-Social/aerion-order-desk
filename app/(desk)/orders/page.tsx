@@ -76,7 +76,7 @@ export default async function Page({
       .order("order_id")
       .range((page - 1) * pageSize, page * pageSize - 1)
       .returns<Order[]>(),
-    client.from("profiles").select("role").maybeSingle(),
+    client.from("profiles").select("role,display_name").maybeSingle(),
     ...statuses.map((value) => {
       let query = client
         .from("v_orders_dashboard")
@@ -109,8 +109,14 @@ export default async function Page({
   const lastPage = Math.max(1, Math.ceil((results.count ?? 0) / pageSize));
   const orders = results.data ?? [];
   const failed = results.error || counts.some((result) => result.error);
-  const canRecord =
-    profile.data?.role === "admin" || profile.data?.role === "sales";
+  const payableOrders =
+    profile.data?.role === "admin"
+      ? orders
+      : orders.filter(
+          (order) =>
+            profile.data?.role === "sales" &&
+            order.pic_name === profile.data.display_name,
+        );
 
   return (
     <>
@@ -140,7 +146,7 @@ export default async function Page({
             Search
           </Button>
         </form>
-        {canRecord && <RecordPayment orders={orders} />}
+        {payableOrders.length > 0 && <RecordPayment orders={payableOrders} />}
       </div>
       {attention && (
         <p className="text-text-2">
