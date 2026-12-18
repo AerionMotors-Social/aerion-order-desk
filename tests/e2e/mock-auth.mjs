@@ -54,6 +54,75 @@ createServer((request, response) => {
           ]),
         );
         return;
+      case "/rest/v1/v_custom_board":
+        response.end(
+          JSON.stringify([
+            {
+              ...order,
+              custom_type: "custom",
+              board_column: "spec_filled",
+              spec_id: "40000000-0000-4000-8000-000000000001",
+              version: 1,
+              spec_status: "draft",
+              base_model: "Mock Luna",
+              main_body_hex: "#999999",
+            },
+            {
+              ...order,
+              order_id: "30000000-0000-4000-8000-000000000002",
+              customer_name: "Waiting Customer",
+              custom_type: "production",
+              board_column: "waiting",
+              model_unconfirmed: true,
+            },
+          ]),
+        );
+        return;
+      case "/rest/v1/custom_spec_parts":
+        response.end(
+          JSON.stringify([
+            {
+              part_group: "Main Body Panels",
+              cmf_code: "TEST-SILVER",
+              catalog: {
+                color: "Test Silver",
+                finish: "matte",
+                hex_preview: "#999999",
+              },
+            },
+            { part_group: "Fins Panel", color_raw: "Sample Blue" },
+          ]),
+        );
+        return;
+      case "/rest/v1/production_plan":
+        response.end(
+          JSON.stringify([{ model_color: "Sample Silver", units: 12 }]),
+        );
+        return;
+      case "/rest/v1/v_cmf_demand":
+        response.end(
+          JSON.stringify([
+            {
+              part_group: "Main Body Panels",
+              cmf_catalog_id: "test-silver",
+              color: "Test Silver",
+              cmf_code: "TEST-SILVER",
+              finish: "matte",
+              production_units: 12,
+              custom_units: 1,
+              total_units: 13,
+            },
+            {
+              part_group: "Fins Panel",
+              color: "Sample Blue",
+              production_units: 0,
+              custom_units: 1,
+              total_units: 1,
+              not_in_plan: true,
+            },
+          ]),
+        );
+        return;
       case "/rest/v1/v_orders_dashboard": {
         const status = url.searchParams.get("payment_status");
         const visible = !status || status === "eq.balance_due" ? [order] : [];
