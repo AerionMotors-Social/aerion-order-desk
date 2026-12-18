@@ -58,7 +58,7 @@ createServer((request, response) => {
     };
     switch (url.pathname) {
       case "/rest/v1/profiles":
-        response.end(JSON.stringify({ role: "sales" }));
+        response.end(JSON.stringify({ role: "sales", display_name: "PIC A" }));
         return;
       case "/rest/v1/rpc/last_sheet_sync":
         response.end(JSON.stringify("2026-07-26T03:00:00Z"));

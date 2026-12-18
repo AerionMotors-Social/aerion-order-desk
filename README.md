@@ -12,7 +12,7 @@ Use Node.js 24 and the pnpm version declared in `package.json`. Run `pnpm instal
 2. Run `pnpm db:migrate` as a database administrator. Insert the same domain into `private.auth_config (allowed_email_domain)` using the Supabase SQL Editor.
 3. In Supabase Authentication, enable Google with your OAuth credentials and configure the Before User Created hook to use `public.allow_internal_google_signup`. Keep other sign-in providers disabled.
 4. In Google OAuth, authorize your Supabase project's callback URL. In Supabase URL Configuration, allow each app callback URL, including `http://localhost:3000/auth/callback` for development and the exact production URL on Vercel.
-5. After the user signs in, find their UUID in Authentication → Users. As an administrator insert their UUID, role, and display name into `public.profiles`. For sales accounts, use the same display name as the sales PIC in the sheet. Staff users cannot edit or assign roles.
+5. Verified company Google accounts can view dashboard data after signing in. For staff who need to make changes, find their UUID in Authentication → Users and add their role and display name to `public.profiles`. For sales accounts, use the same display name as the sales PIC in the sheet.
 
 On Vercel, import the repository as a Next.js project and add the Supabase and email-domain settings to the relevant environments.
 
