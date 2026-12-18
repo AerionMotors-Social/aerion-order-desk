@@ -368,3 +368,82 @@ it("keeps spec renders private and limits each image to staff with access to its
   expect((await asUser(salesB, visible)).rows).toEqual([{ name }]);
   expect((await asUser(product, visible)).rows).toEqual([{ name }]);
 });
+
+it("syncs new and changed Sheet pictures only to a linked, editable spec", async () => {
+  const renderSpec = "40000000-0000-4000-8000-000000000003";
+  const token = "1".repeat(64);
+  const picture = (ending: number) =>
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, ending]).toString(
+      "base64",
+    );
+  await db.query(
+    "insert into public.custom_specs (id, order_id, version, sheet_managed) values ($1, $2, 3, true)",
+    [renderSpec, orderB],
+  );
+  await db.query(
+    "insert into private.cmf_image_sources values (17, $1, 'sample customer')",
+    [orderB],
+  );
+  await db.query(
+    "insert into private.cmf_image_settings (token_hash) values (sha256(convert_to($1, 'UTF8')))",
+    [token],
+  );
+
+  const sync = (
+    key: string,
+    customer: string,
+    image?: string,
+    expected?: string,
+  ) =>
+    db.transaction(async (tx) => {
+      await tx.exec("set local role anon");
+      const result = await tx.query<{
+        result: { status: string; digest?: string };
+      }>("select public.sync_cmf_sheet_render($1, 17, $2, $3, $4) as result", [
+        key,
+        customer,
+        image ?? null,
+        expected ?? null,
+      ]);
+      return result.rows[0].result;
+    });
+  await expect(sync("2".repeat(64), "sample customer")).rejects.toMatchObject({
+    code: "PT401",
+  });
+  expect(await sync(token, "another customer")).toEqual({
+    status: "no_editable_spec",
+  });
+  expect(await sync(token, "sample customer")).toMatchObject({
+    status: "ready",
+    specId: renderSpec,
+    digest: null,
+  });
+  expect(await sync(token, "sample customer", picture(1), spec)).toEqual({
+    status: "spec_changed",
+  });
+  const original = await sync(token, "sample customer", picture(1), renderSpec);
+  expect(original).toMatchObject({
+    status: "ready",
+    digest: expect.any(String),
+  });
+  expect(await sync(token, "sample customer", picture(1), renderSpec)).toEqual(
+    original,
+  );
+  const updated = await sync(token, "sample customer", picture(2), renderSpec);
+  expect(updated.status).toBe("ready");
+  expect(updated.digest).not.toBe(original.digest);
+
+  const visible = (tx: Parameters<Parameters<typeof asUser>[1]>[0]) =>
+    tx.query("select spec_id, digest from public.cmf_sheet_renders");
+  expect((await asUser(salesA, visible)).rows).toEqual([]);
+  expect((await asUser(salesB, visible)).rows).toEqual([
+    { spec_id: renderSpec, digest: updated.digest },
+  ]);
+  await db.query(
+    "update public.custom_specs set status = 'approved', approved_at = now(), approved_by_customer = true where id = $1",
+    [renderSpec],
+  );
+  expect(await sync(token, "sample customer", picture(1), renderSpec)).toEqual({
+    status: "no_editable_spec",
+  });
+});

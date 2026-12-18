@@ -107,7 +107,7 @@ export default async function Page({
       ? orders
       : orders.filter((order) => order.custom_type === type);
   const selected = visible.find((order) => order.order_id === params.order);
-  const [parts, render] = selected?.spec_id
+  const [parts, render, syncedRender] = selected?.spec_id
     ? await Promise.all([
         client
           .from("custom_spec_parts")
@@ -119,8 +119,13 @@ export default async function Page({
         client.storage
           .from("spec-renders")
           .createSignedUrl(`${selected.spec_id}.png`, 600),
+        client
+          .from("cmf_sheet_renders")
+          .select("spec_id")
+          .eq("spec_id", selected.spec_id)
+          .maybeSingle(),
       ])
-    : [null, null];
+    : [null, null, null];
 
   return (
     <>
@@ -225,7 +230,11 @@ export default async function Page({
                 order={selected}
                 parts={parts?.data ?? []}
                 failed={Boolean(parts?.error)}
-                imageUrl={render?.data?.signedUrl}
+                imageUrl={
+                  syncedRender?.data
+                    ? `/api/spec-renders/${selected.spec_id}`
+                    : render?.data?.signedUrl
+                }
               />
             ) : (
               <EmptyPanel>

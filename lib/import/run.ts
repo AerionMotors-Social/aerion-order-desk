@@ -412,7 +412,19 @@ export async function importSheets(
           );
         const mutation = await rowWork(
           row,
-          (nested) => persistCustom(nested, order.id, data, parts),
+          async (nested) => {
+            if (
+              data.customerName &&
+              key(data.customerName) === key(identity.fullName)
+            ) {
+              await nested.execute(sql`
+                insert into private.cmf_image_sources (po, order_id, customer_key)
+                values (${data.po}, ${order.id}, ${key(identity.fullName)})
+                on conflict do nothing
+              `);
+            }
+            return persistCustom(nested, order.id, data, parts);
+          },
           order.id,
         );
         if (mutation) {
