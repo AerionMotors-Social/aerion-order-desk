@@ -105,7 +105,7 @@ function syncAerionColumnD() {
         if (state.status !== "ready") { stats.skipped++; continue; }
         try {
           const url = batch[j].image.getContentUrl();
-          if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//i.test(url || "")) {
+          if (!/^https:\/\/(?:docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)\//i.test(url || "")) {
             stats.failed++;
             continue;
           }
