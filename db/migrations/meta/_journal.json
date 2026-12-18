@@ -43,6 +43,13 @@
       "when": 1797552000000,
       "tag": "0005_custom_spec_renders",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797555600000,
+      "tag": "0006_sync_sheet_renders",
+      "breakpoints": true
     }
   ]
 }
