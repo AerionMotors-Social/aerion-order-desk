@@ -86,6 +86,18 @@ test("filters imported customization orders and opens their latest spec", async 
   await page.getByRole("link", { name: /Synthetic Customer/ }).click();
   const spec = page.getByRole("table", { name: "Spec parts" });
   await expect(spec.getByText("TEST-SILVER")).toBeVisible();
+  const visualization = page.getByRole("img", {
+    name: "Scooter visualization for this custom spec",
+  });
+  await expect(visualization).toBeVisible();
+  await expect
+    .poll(() =>
+      visualization.evaluate(
+        (image) => (image as HTMLImageElement).naturalWidth,
+      ),
+    )
+    .toBeGreaterThan(0);
+
   await expect(spec.getByText("Not in catalog")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     390,

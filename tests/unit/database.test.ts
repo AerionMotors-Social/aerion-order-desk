@@ -347,3 +347,24 @@ it("restricts access to payment proofs to staff who can see the order", async ()
   );
   expect(bucket.rows).toEqual([{ public: false }]);
 });
+
+it("keeps spec renders private and limits each image to staff with access to its order", async () => {
+  const [bucket] = (
+    await db.query<{ public: boolean }>(
+      "select public from storage.buckets where id = 'spec-renders'",
+    )
+  ).rows;
+  expect(bucket).toEqual({ public: false });
+  const name = `${spec}.png`;
+  await db.query(
+    "insert into storage.objects (bucket_id, name) values ('spec-renders', $1)",
+    [name],
+  );
+  const visible = (tx: Parameters<Parameters<typeof asUser>[1]>[0]) =>
+    tx.query(
+      "select name from storage.objects where bucket_id = 'spec-renders'",
+    );
+  expect((await asUser(salesA, visible)).rows).toEqual([]);
+  expect((await asUser(salesB, visible)).rows).toEqual([{ name }]);
+  expect((await asUser(product, visible)).rows).toEqual([{ name }]);
+});
